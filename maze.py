@@ -1,147 +1,170 @@
+import OpenGL
+OpenGL.ERROR_CHECKING = False
+
 import pygame
 import random
 from pygame.locals import *
 from OpenGL.GL import *
 from OpenGL.GLU import *
 
-# Maze dimensions
-R = 20
-C = 20
+# Constants
+MAZE_ROWS = 20
+MAZE_COLS = 20
+WINDOW_SIZE = (700, 700)
+FPS = 60
 
-# Data structures as requested
-# Cells are indexed from (1..R, 1..C)
-# northWall[i][j] is the top wall of cell (i, j). If 1, the wall exists; if 0, it is removed.
-# eastWall[i][j] is the right wall of cell (i, j). If 1, the wall exists; if 0, it is removed.
-# These arrays maintain the state of the maze grid as per the assignment's data structure requirements.
-northWall = [[1 for _ in range(C + 1)] for _ in range(R + 1)]
-eastWall = [[1 for _ in range(C + 1)] for _ in range(R + 1)]
-
-# Visited tracking for generation
-visited = [[False for _ in range(C + 1)] for _ in range(R + 1)]
-
-def draw_maze():
-    glBegin(GL_LINES)
-    # Draw north walls
-    for i in range(R + 1):
-        for j in range(1, C + 1):
-            if northWall[i][j]:
-                glVertex2f(j - 1, i)
-                glVertex2f(j, i)
-    # Draw east walls
-    for i in range(1, R + 1):
-        for j in range(C + 1):
-            if eastWall[i][j]:
-                glVertex2f(j, i - 1)
-                glVertex2f(j, i)
-    glEnd()
-
-def generate_maze():
-    stack = []
-    # Start at arbitrary cell
-    curr_r, curr_c = random.randint(1, R), random.randint(1, C)
-    visited[curr_r][curr_c] = True
-    total_visited = 1
-    
-    while total_visited < R * C:
-        neighbors = []
-        # Up
-        if curr_r < R and not visited[curr_r + 1][curr_c]:
-            neighbors.append(('U', curr_r + 1, curr_c))
-        # Down
-        if curr_r > 1 and not visited[curr_r - 1][curr_c]:
-            neighbors.append(('D', curr_r - 1, curr_c))
-        # Left
-        if curr_c > 1 and not visited[curr_r][curr_c - 1]:
-            neighbors.append(('L', curr_r, curr_c - 1))
-        # Right
-        if curr_c < C and not visited[curr_r][curr_c + 1]:
-            neighbors.append(('R', curr_r, curr_c + 1))
-            
-        if neighbors:
-            direction, next_r, next_c = random.choice(neighbors)
-            stack.append((curr_r, curr_c))
-            
-            # Eat through wall
-            if direction == 'U': northWall[curr_r][curr_c] = 0
-            elif direction == 'D': northWall[curr_r - 1][curr_c] = 0
-            elif direction == 'L': eastWall[curr_r][curr_c - 1] = 0
-            elif direction == 'R': eastWall[curr_r][curr_c] = 0
-            
-            curr_r, curr_c = next_r, next_c
-            visited[curr_r][curr_c] = True
-            total_visited += 1
-            yield # For dynamic display
-        elif stack:
-            curr_r, curr_c = stack.pop()
-            yield
-
-def solve_maze(start, end):
-    stack = [(start[0], start[1], [])]
-    visited_solve = set()
-    dead_ends = set()
-    
-    while stack:
-        r, c, path = stack[-1]
-        visited_solve.add((r, c))
+class Maze:
+    def __init__(self, rows, cols):
+        self.rows = rows
+        self.cols = cols
         
-        if (r, c) == end:
-            yield path + [(r, c)], dead_ends, (r, c)
-            return
+        # Core data structures as required:
+        # northWall[i][j] is the top wall of cell (i, j)
+        # eastWall[i][j] is the right wall of cell (i, j)
+        self.northWall = [[1 for _ in range(cols + 1)] for _ in range(rows + 1)]
+        self.eastWall = [[1 for _ in range(cols + 1)] for _ in range(rows + 1)]
+        
+        self.visited = [[False for _ in range(cols + 1)] for _ in range(rows + 1)]
+        
+        self.start_cell = (1, 1)
+        self.end_cell = (rows, cols)
+        self.path = []
+        self.dead_ends = set()
+        self.current_pos = None
 
-        # Find neighbors without walls
-        neighbors = []
-        # Up
-        if r < R and northWall[r][c] == 0 and (r + 1, c) not in visited_solve:
-            neighbors.append((r + 1, c))
-        # Down
-        if r > 1 and northWall[r - 1][c] == 0 and (r - 1, c) not in visited_solve:
-            neighbors.append((r - 1, c))
-        # Left
-        if c > 1 and eastWall[r][c - 1] == 0 and (r, c - 1) not in visited_solve:
-            neighbors.append((r, c - 1))
-        # Right
-        if c < C and eastWall[r][c] == 0 and (r, c + 1) not in visited_solve:
-            neighbors.append((r, c + 1))
-            
-        if neighbors:
-            next_r, next_c = random.choice(neighbors)
-            stack.append((next_r, next_c, path + [(r, c)]))
-        else:
-            dead_ends.add((r, c))
-            stack.pop()
-            
-        yield path + [(r, c)], dead_ends, (r, c)
+    def draw(self):
+        """Draws the maze walls using OpenGL."""
+        glLineWidth(2.0)
+        glBegin(GL_LINES)
+        glColor3f(0.1, 0.1, 0.1)
+        
+        # Draw north walls
+        for r in range(self.rows + 1):
+            for c in range(1, self.cols + 1):
+                if self.northWall[r][c]:
+                    glVertex2f(c - 1, r)
+                    glVertex2f(c, r)
+                    
+        # Draw east walls
+        for r in range(1, self.rows + 1):
+            for c in range(self.cols + 1):
+                if self.eastWall[r][c]:
+                    glVertex2f(c, r - 1)
+                    glVertex2f(c, r)
+        glEnd()
 
-def draw_dot(r, c, color):
-    glColor3f(*color)
-    glPointSize(10.0)
-    glBegin(GL_POINTS)
-    glVertex2f(c - 0.5, r - 0.5)
-    glEnd()
-    glColor3f(0, 0, 0) # Reset to black
+    def draw_cell_marker(self, r, c, color, size=12.0):
+        """Draws a point marker in a cell."""
+        glPointSize(size)
+        glBegin(GL_POINTS)
+        glColor3f(*color)
+        glVertex2f(c - 0.5, r - 0.5)
+        glEnd()
+
+    def generate_generator(self):
+        """Generator for dynamic maze creation with the 'Bonus' cycle logic."""
+        stack = []
+        curr_r, curr_c = random.randint(1, self.rows), random.randint(1, self.cols)
+        self.visited[curr_r][curr_c] = True
+        total_cells = self.rows * self.cols
+        visited_count = 1
+        
+        while visited_count < total_cells:
+            neighbors = []
+            if curr_r < self.rows and not self.visited[curr_r + 1][curr_c]: neighbors.append(('U', curr_r + 1, curr_c))
+            if curr_r > 1 and not self.visited[curr_r - 1][curr_c]: neighbors.append(('D', curr_r - 1, curr_c))
+            if curr_c > 1 and not self.visited[curr_r][curr_c - 1]: neighbors.append(('L', curr_r, curr_c - 1))
+            if curr_c < self.cols and not self.visited[curr_r][curr_c + 1]: neighbors.append(('R', curr_r, curr_c + 1))
+                
+            if neighbors:
+                direction, next_r, next_c = random.choice(neighbors)
+                stack.append((curr_r, curr_c))
+                
+                # Bonus: 1 in 20 chance to eat an EXTRA wall to create a cycle
+                if random.random() < 0.05:
+                    self._eat_extra_wall(curr_r, curr_c)
+                
+                if direction == 'U': self.northWall[curr_r][curr_c] = 0
+                elif direction == 'D': self.northWall[curr_r - 1][curr_c] = 0
+                elif direction == 'L': self.eastWall[curr_r][curr_c - 1] = 0
+                elif direction == 'R': self.eastWall[curr_r][curr_c] = 0
+                
+                curr_r, curr_c = next_r, next_c
+                self.visited[curr_r][curr_c] = True
+                visited_count += 1
+                yield
+            elif stack:
+                curr_r, curr_c = stack.pop()
+                yield
+
+
+    def _eat_extra_wall(self, r, c):
+        """Randomly removes a wall of the current cell to create a cycle (Bonus Feature)."""
+        walls = []
+        if r < self.rows: walls.append(('N', r, c))
+        if r > 1: walls.append(('N', r-1, c))
+        if c < self.cols: walls.append(('E', r, c))
+        if c > 1: walls.append(('E', r, c-1))
+        
+        if walls:
+            type, wr, wc = random.choice(walls)
+            if type == 'N': self.northWall[wr][wc] = 0
+            else: self.eastWall[wr][wc] = 0
+
+    def pick_interior_start_end(self):
+        """Bonus Feature: Picks start and end cells from the interior of the maze."""
+        self.start_cell = (random.randint(2, self.rows-1), random.randint(2, self.cols-1))
+        self.end_cell = (random.randint(2, self.rows-1), random.randint(2, self.cols-1))
+        while self.end_cell == self.start_cell:
+            self.end_cell = (random.randint(2, self.rows-1), random.randint(2, self.cols-1))
+
+    def solve_generator(self):
+        """Backtracking solver with red/blue dots as requested."""
+        stack = [(self.start_cell[0], self.start_cell[1], [])]
+        visited_solve = set()
+        self.dead_ends = set()
+        
+        while stack:
+            r, c, path = stack[-1]
+            visited_solve.add((r, c))
+            self.current_pos = (r, c)
+            self.path = path + [(r, c)]
+            
+            if (r, c) == self.end_cell:
+                yield
+                return
+
+            # Find valid neighbors (no wall, not visited)
+            neighbors = []
+            if r < self.rows and self.northWall[r][c] == 0 and (r + 1, c) not in visited_solve:
+                neighbors.append((r + 1, c))
+            if r > 1 and self.northWall[r - 1][c] == 0 and (r - 1, c) not in visited_solve:
+                neighbors.append((r - 1, c))
+            if c > 1 and self.eastWall[r][c - 1] == 0 and (r, c - 1) not in visited_solve:
+                neighbors.append((r, c - 1))
+            if c < self.cols and self.eastWall[r][c] == 0 and (r, c + 1) not in visited_solve:
+                neighbors.append((r, c + 1))
+                
+            if neighbors:
+                next_r, next_c = random.choice(neighbors)
+                stack.append((next_r, next_c, self.path))
+            else:
+                self.dead_ends.add((r, c)) # Blue dot marking
+                stack.pop()
+            yield
 
 def main():
     pygame.init()
-    display = (400, 680)
-    pygame.display.set_mode(display, DOUBLEBUF | OPENGL)
-    pygame.display.set_caption("Maze Generator and Solver")
+    pygame.display.set_mode(WINDOW_SIZE, DOUBLEBUF | OPENGL)
+    pygame.display.set_caption("Maze Generator and Solver (Bonus Version)")
     
-    glClearColor(1.0, 1.0, 1.0, 0.0)
-    gluOrtho2D(0.0, C, 0.0, R)
+    glClearColor(1.0, 1.0, 1.0, 1.0)
+    gluOrtho2D(0.0, MAZE_COLS, 0.0, MAZE_ROWS)
     
-    gen = generate_maze()
-    generating = True
-    solving = False
-    solved = False
-    
-    start_cell = (1, 1)
-    end_cell = (R, C)
-    solver = None
-    
-    current_path = []
-    dead_ends = set()
-    current_pos = None
-
+    maze = Maze(MAZE_ROWS, MAZE_COLS)
+    gen_iterator = maze.generate_generator()
+    solve_iterator = None
+    state = "GENERATING"
     clock = pygame.time.Clock()
     
     while True:
@@ -150,62 +173,33 @@ def main():
                 pygame.quit()
                 return
 
-        glClear(GL_COLOR_BUFFER_BIT)
-        glColor3f(0, 0, 0)
-        draw_maze()
-        
-        if generating:
-            try:
-                next(gen)
+        if state == "GENERATING":
+            try: next(gen_iterator)
             except StopIteration:
-                generating = False
-                # Pick random start/end on edges
-                edges = []
-                for j in range(1, C + 1):
-                    edges.append((1, j))
-                    edges.append((R, j))
-                for i in range(1, R + 1):
-                    edges.append((i, 1))
-                    edges.append((i, C))
-                start_cell = random.choice(edges)
-                end_cell = random.choice(edges)
-                while end_cell == start_cell:
-                    end_cell = random.choice(edges)
-                
-                # Open start/end walls
-                if start_cell[0] == 1: northWall[0][start_cell[1]] = 0
-                elif start_cell[0] == R: northWall[R][start_cell[1]] = 0
-                elif start_cell[1] == 1: eastWall[start_cell[0]][0] = 0
-                elif start_cell[1] == C: eastWall[start_cell[0]][C] = 0
+                maze.pick_interior_start_end()
+                solve_iterator = maze.solve_generator()
+                state = "SOLVING"
+        elif state == "SOLVING":
+            try: next(solve_iterator)
+            except StopIteration: state = "DONE"
 
-                if end_cell[0] == 1: northWall[0][end_cell[1]] = 0
-                elif end_cell[0] == R: northWall[R][end_cell[1]] = 0
-                elif end_cell[1] == 1: eastWall[end_cell[0]][0] = 0
-                elif end_cell[1] == C: eastWall[end_cell[0]][C] = 0
-                
-                solver = solve_maze(start_cell, end_cell)
-                solving = True
+        glClear(GL_COLOR_BUFFER_BIT)
+        maze.draw()
         
-        elif solving:
-            try:
-                current_path, dead_ends, current_pos = next(solver)
-            except StopIteration:
-                solving = False
-                solved = True
-        
-        # Draw dead ends
-        for de in dead_ends:
-            draw_dot(de[0], de[1], (0, 0, 1)) # Blue
+        # Dead ends (Blue dots)
+        for de in maze.dead_ends:
+            maze.draw_cell_marker(de[0], de[1], (0, 0, 1), 8.0)
             
-        # Draw path
-        for p in current_path:
-            draw_dot(p[0], p[1], (1, 0, 0)) # Red
+        # Path (Red dots)
+        for p in maze.path:
+            maze.draw_cell_marker(p[0], p[1], (1, 0, 0), 10.0)
             
-        if current_pos:
-            draw_dot(current_pos[0], current_pos[1], (1, 0, 0))
+        # Start/End labels
+        maze.draw_cell_marker(maze.start_cell[0], maze.start_cell[1], (0, 1, 0), 16.0) # Green Start
+        maze.draw_cell_marker(maze.end_cell[0], maze.end_cell[1], (1, 0, 1), 16.0) # Purple End
 
         pygame.display.flip()
-        clock.tick(30)
+        clock.tick(FPS)
 
 if __name__ == "__main__":
     main()
